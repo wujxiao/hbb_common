@@ -938,6 +938,20 @@ impl Config {
         }
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn config_project_name() -> String {
+        let app_name = APP_NAME.read().unwrap();
+        if cfg!(all(
+            feature = "xdesk-config-dir",
+            any(target_os = "macos", target_os = "windows", target_os = "linux")
+        )) && app_name.as_str() == "RustDesk"
+        {
+            "xDesk".to_owned()
+        } else {
+            app_name.clone()
+        }
+    }
+
     pub fn path<P: AsRef<Path>>(p: P) -> PathBuf {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -953,7 +967,7 @@ impl Config {
             let org = ORG.read().unwrap().clone();
             // /var/root for root
             if let Some(project) =
-                directories_next::ProjectDirs::from("", &org, &APP_NAME.read().unwrap())
+                directories_next::ProjectDirs::from("", &org, &Self::config_project_name())
             {
                 let mut path = patch(project.config_dir().to_path_buf());
                 path.push(p);
@@ -3089,6 +3103,26 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
+
+    #[cfg(all(
+        feature = "xdesk-config-dir",
+        any(target_os = "macos", target_os = "windows", target_os = "linux")
+    ))]
+    #[test]
+    fn xdesk_desktop_uses_separate_config_directory() {
+        #[cfg(target_os = "macos")]
+        let peers = "Library/Preferences/com.carriez.xDesk/peers";
+        #[cfg(target_os = "windows")]
+        let peers = "xDesk/config/peers";
+        #[cfg(target_os = "linux")]
+        let peers = "xdesk/peers";
+
+        assert!(Config::path("peers").ends_with(peers));
+        assert_eq!(
+            Config::file().file_name(),
+            Some(std::ffi::OsStr::new("RustDesk.toml"))
+        );
+    }
 
     static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
