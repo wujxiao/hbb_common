@@ -988,14 +988,16 @@ impl Config {
         #[cfg(target_os = "macos")]
         {
             if let Some(path) = dirs_next::home_dir().as_mut() {
-                path.push(format!("Library/Logs/{}", *APP_NAME.read().unwrap()));
+                path.push("Library/Logs");
+                path.push(Self::config_project_name());
                 return path.clone();
             }
         }
         #[cfg(target_os = "linux")]
         {
             let mut path = Self::get_home();
-            path.push(format!(".local/share/logs/{}", *APP_NAME.read().unwrap()));
+            path.push(".local/share/logs");
+            path.push(Self::config_project_name());
             std::fs::create_dir_all(&path).ok();
             return path;
         }
@@ -3122,6 +3124,20 @@ mod tests {
             Config::file().file_name(),
             Some(std::ffi::OsStr::new("RustDesk.toml"))
         );
+    }
+
+    #[cfg(all(
+        feature = "xdesk-config-dir",
+        any(target_os = "macos", target_os = "windows")
+    ))]
+    #[test]
+    fn xdesk_desktop_uses_separate_log_directory() {
+        #[cfg(target_os = "macos")]
+        let log_dir = "Library/Logs/xDesk";
+        #[cfg(target_os = "windows")]
+        let log_dir = "xDesk/log";
+
+        assert!(Config::log_path().ends_with(log_dir));
     }
 
     static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
