@@ -54,7 +54,7 @@ const CONFIG_STORE_LOG_INTERVAL: Duration = Duration::from_secs(30);
 
 #[cfg(target_os = "macos")]
 lazy_static::lazy_static! {
-    pub static ref ORG: RwLock<String> = RwLock::new("com.carriez".to_owned());
+    pub static ref ORG: RwLock<String> = RwLock::new("com.dotin".to_owned());
 }
 
 type Size = (i32, i32, i32, i32);
@@ -68,7 +68,7 @@ lazy_static::lazy_static! {
     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
     pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("".to_owned());
     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
-    pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());
+    pub static ref APP_NAME: RwLock<String> = RwLock::new("xDesk".to_owned());
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
@@ -941,15 +941,16 @@ impl Config {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn config_project_name() -> String {
         let app_name = APP_NAME.read().unwrap();
-        if cfg!(all(
-            feature = "xdesk-config-dir",
-            any(target_os = "macos", target_os = "windows", target_os = "linux")
-        )) && app_name.as_str() == "RustDesk"
-        {
-            "xDesk".to_owned()
+        if cfg!(target_os = "macos") && app_name.as_str() == "xDesk" {
+            "xdesk".to_owned()
         } else {
             app_name.clone()
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn macos_identifier() -> String {
+        format!("{}.{}", ORG.read().unwrap(), Self::config_project_name())
     }
 
     pub fn path<P: AsRef<Path>>(p: P) -> PathBuf {
@@ -989,7 +990,11 @@ impl Config {
         {
             if let Some(path) = dirs_next::home_dir().as_mut() {
                 path.push("Library/Logs");
-                path.push(Self::config_project_name());
+                if APP_NAME.read().unwrap().as_str() == "xDesk" {
+                    path.push(Self::macos_identifier());
+                } else {
+                    path.push(Self::config_project_name());
+                }
                 return path.clone();
             }
         }
@@ -3106,14 +3111,11 @@ impl Status {
 mod tests {
     use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
 
-    #[cfg(all(
-        feature = "xdesk-config-dir",
-        any(target_os = "macos", target_os = "windows", target_os = "linux")
-    ))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
     fn xdesk_desktop_uses_separate_config_directory() {
         #[cfg(target_os = "macos")]
-        let peers = "Library/Preferences/com.carriez.xDesk/peers";
+        let peers = "Library/Preferences/com.dotin.xdesk/peers";
         #[cfg(target_os = "windows")]
         let peers = "xDesk/config/peers";
         #[cfg(target_os = "linux")]
@@ -3122,18 +3124,19 @@ mod tests {
         assert!(Config::path("peers").ends_with(peers));
         assert_eq!(
             Config::file().file_name(),
-            Some(std::ffi::OsStr::new("RustDesk.toml"))
+            Some(std::ffi::OsStr::new("xDesk.toml"))
+        );
+        assert_eq!(
+            Config2::file().file_name(),
+            Some(std::ffi::OsStr::new("xDesk2.toml"))
         );
     }
 
-    #[cfg(all(
-        feature = "xdesk-config-dir",
-        any(target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn xdesk_desktop_uses_separate_log_directory() {
         #[cfg(target_os = "macos")]
-        let log_dir = "Library/Logs/xDesk";
+        let log_dir = "Library/Logs/com.dotin.xdesk";
         #[cfg(target_os = "windows")]
         let log_dir = "xDesk/log";
 
