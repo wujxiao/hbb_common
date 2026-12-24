@@ -495,9 +495,19 @@ fn patch(path: PathBuf) -> PathBuf {
     path
 }
 
+const SERVER_KEY_STORAGE_PREFIX: &str = "enc:v1:";
+
+fn decrypt_server_key(payload: &str) -> Result<String> {
+    let bytes = base64::decode(payload, base64::Variant::Original)
+        .and_then(|bytes| symmetric_crypt(&bytes, false))
+        .map_err(|_| anyhow!("Failed to decrypt the stored ID/Relay Server Key"))?;
+    Ok(String::from_utf8(bytes)?)
+}
+
 impl Config2 {
     fn load() -> Config2 {
         let mut config = Config::load_::<Config2>("2");
+        config.load_server_key();
         let mut store = false;
         if let Some(mut socks) = config.socks {
             let (password, _, store2) =
@@ -518,6 +528,58 @@ impl Config2 {
 
     pub fn file() -> PathBuf {
         Config::file_("2")
+    }
+
+    fn load_server_key(&mut self) {
+        let Some(key) = self.options.get_mut(keys::OPTION_KEY) else {
+            return;
+        };
+        if let Some(payload) = key.strip_prefix(SERVER_KEY_STORAGE_PREFIX) {
+            match decrypt_server_key(payload) {
+                Ok(plain) => *key = plain,
+                // Preserve unreadable ciphertext rather than fall back to another server key.
+                Err(_) => log::error!("Failed to decrypt the stored ID/Relay Server Key"),
+            }
+        } else if !key.is_empty() {
+            log::error!("Ignoring an unencrypted ID/Relay Server Key in config2");
+            key.clear();
+        }
+    }
+
+    fn encrypt_server_key(&mut self, stored_key: Option<&String>) -> Result<()> {
+        let Some(key) = self
+            .options
+            .get_mut(keys::OPTION_KEY)
+            .filter(|key| !key.is_empty())
+        else {
+            return Ok(());
+        };
+        if let Some(stored) = stored_key {
+            if let Some(payload) = stored.strip_prefix(SERVER_KEY_STORAGE_PREFIX) {
+                if key == stored || decrypt_server_key(payload).is_ok_and(|plain| plain == *key) {
+                    key.clone_from(stored);
+                    return Ok(());
+                }
+            }
+        }
+        let bytes = symmetric_crypt(key.as_bytes(), true)
+            .map_err(|_| anyhow!("Failed to encrypt the ID/Relay Server Key"))?;
+        *key = format!(
+            "{SERVER_KEY_STORAGE_PREFIX}{}",
+            base64::encode(bytes, base64::Variant::Original)
+        );
+        Ok(())
+    }
+
+    pub fn store_imported(&self) -> crate::ResultType<()> {
+        if self
+            .options
+            .get(keys::OPTION_KEY)
+            .is_some_and(|key| !key.is_empty() && !key.starts_with(SERVER_KEY_STORAGE_PREFIX))
+        {
+            return Err(anyhow!("Cannot import an unencrypted ID/Relay Server Key"));
+        }
+        store_path(Self::file(), self)
     }
 
     fn store(&self) {
@@ -559,6 +621,10 @@ impl Config2 {
         }
         config.unlock_pin =
             keep_encrypted_storage_if_plaintext_unchanged(&config.unlock_pin, &stored.unlock_pin);
+        if let Err(err) = config.encrypt_server_key(stored.options.get(keys::OPTION_KEY)) {
+            log::error!("Failed to store config2: {err}");
+            return;
+        }
         Config::store_(&config, "2");
     }
 
@@ -3018,6 +3084,7 @@ pub fn allow_insecure_tls_fallback() -> bool {
 
 pub mod keys {
     // Only the keys hbb_common itself references.
+    pub const OPTION_KEY: &str = "key";
     pub const OPTION_COLLAPSE_TOOLBAR: &str = "collapse_toolbar";
     pub const OPTION_ZOOM_CURSOR: &str = "zoom-cursor";
     pub const OPTION_ENABLE_FILE_COPY_PASTE: &str = "enable-file-copy-paste";
@@ -3110,6 +3177,35 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
+
+    #[test]
+    fn test_server_key_encrypted_storage_round_trip() {
+        let key = "a".repeat(256);
+        let mut config = Config2::default();
+        config
+            .options
+            .insert(keys::OPTION_KEY.to_owned(), key.clone());
+        config.encrypt_server_key(None).unwrap();
+        let disk = toml::to_string(&config).unwrap();
+        assert!(!disk.contains(&key));
+
+        let mut reloaded: Config2 = toml::from_str(&disk).unwrap();
+        reloaded.load_server_key();
+        assert_eq!(reloaded.options[keys::OPTION_KEY], key);
+
+        reloaded.options.remove(keys::OPTION_KEY);
+        reloaded
+            .encrypt_server_key(config.options.get(keys::OPTION_KEY))
+            .unwrap();
+        assert!(!toml::to_string(&reloaded).unwrap().contains("key ="));
+    }
+
+    #[test]
+    fn test_server_key_does_not_load_plaintext() {
+        let mut config: Config2 = toml::from_str("[options]\nkey = 'plaintext'\n").unwrap();
+        config.load_server_key();
+        assert!(config.options[keys::OPTION_KEY].is_empty());
+    }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
