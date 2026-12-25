@@ -505,6 +505,8 @@ fn decrypt_server_key(payload: &str) -> Result<String> {
 }
 
 impl Config2 {
+    pub const FILE_NAME: &'static str = "settings.toml";
+
     fn load() -> Config2 {
         let mut config = Config::load_::<Config2>("2");
         config.load_server_key();
@@ -815,6 +817,8 @@ pub fn store_path<T: serde::Serialize>(path: PathBuf, cfg: T) -> crate::ResultTy
 }
 
 impl Config {
+    pub const FILE_NAME: &'static str = "identity.toml";
+
     fn load_<T: serde::Serialize + serde::de::DeserializeOwned + Default + std::fmt::Debug>(
         suffix: &str,
     ) -> T {
@@ -964,8 +968,17 @@ impl Config {
     }
 
     fn file_(suffix: &str) -> PathBuf {
-        let name = format!("{}{}", *APP_NAME.read().unwrap(), suffix);
-        Config::with_extension(Self::path(name))
+        let name = match suffix {
+            "" => Self::FILE_NAME,
+            "2" => Config2::FILE_NAME,
+            "_local" => "preferences.toml",
+            "_hwcodec" => "codec-cache.toml",
+            _ => {
+                let name = format!("{}{}", *APP_NAME.read().unwrap(), suffix);
+                return Self::with_extension(Self::path(name));
+            }
+        };
+        Self::path(name)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -3220,12 +3233,14 @@ mod tests {
         assert!(Config::path("peers").ends_with(peers));
         assert_eq!(
             Config::file().file_name(),
-            Some(std::ffi::OsStr::new("xDesk.toml"))
+            Some(std::ffi::OsStr::new("identity.toml"))
         );
         assert_eq!(
             Config2::file().file_name(),
-            Some(std::ffi::OsStr::new("xDesk2.toml"))
+            Some(std::ffi::OsStr::new("settings.toml"))
         );
+        assert!(Config::file_("_local").ends_with("preferences.toml"));
+        assert!(Config::file_("_hwcodec").ends_with("codec-cache.toml"));
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
